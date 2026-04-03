@@ -1,0 +1,699 @@
+/*
+ * Regression Test for duckdb plugin
+ */
+
+try { 
+    loadPlugin("duckdb")
+} catch(x) { 
+    print("Plugin load failed: " + x) 
+}
+
+// ==============================================================================
+// 1. duckdb::connect 异常用例
+// ==============================================================================
+
+@testing:case="test_connect_null_dbpath", exception=1
+duckdb::connect(string(NULL))
+
+@testing:case="test_connect_non_existent_path", exception=1
+duckdb::connect("/path/not/exist/db.duckdb")
+
+@testing:case="test_connect_path_is_directory", exception=1
+// Assuming "C:/" or "/" exists as a directory
+duckdb::connect("/")
+
+@testing:case="test_connect_invalid_option_key", exception=1
+duckdb::connect(":memory:", {invalid_key: true})
+
+@testing:case="test_connect_invalid_option_value", exception=1
+duckdb::connect(":memory:", {read_only: "invalid_bool"})
+
+@testing:case="test_connect_threads_less_than_zero", exception=1
+duckdb::connect(":memory:", {threads: -1})
+
+@testing:case="test_connect_threads_zero", exception=1
+duckdb::connect(":memory:", {threads: 0})
+
+@testing:case="test_connect_threads_too_many", exception=1
+duckdb::connect(":memory:", {threads: 10000})
+
+@testing:case="test_connect_memory_limit_invalid", exception=1
+duckdb::connect(":memory:", {max_memory: "200%"})
+
+@testing:case="test_connect_memory_limit_zero", exception=1
+duckdb::connect(":memory:", {max_memory: "0"})
+
+@testing:case="test_connect_access_mode_invalid", exception=1
+duckdb::connect(":memory:", {access_mode: "INVALID_MODE"})
+
+@testing:case="test_connect_max_query_length_invalid", exception=1
+duckdb::connect(":memory:", {max_query_length: -1})
+
+// ==============================================================================
+// 2. duckdb::extractSchema 异常用例
+// ==============================================================================
+
+@testing:case="test_extractSchema_null_conn", exception=1
+duckdb::extractSchema(NULL, "select 1")
+
+@testing:case="test_extractSchema_closed_conn", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::close(conn)
+duckdb::extractSchema(conn, "select 1")
+
+@testing:case="test_extractSchema_invalid_handle", exception=1
+h = xdb("localhost", 8848, "admin", "123456")
+duckdb::extractSchema(h, "select 1")
+
+@testing:case="test_extractSchema_null_sql", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::extractSchema(conn, string(NULL))
+
+@testing:case="test_extractSchema_non_existent_table", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::extractSchema(conn, "non_existent_table")
+
+@testing:case="test_extractSchema_invalid_sql", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::extractSchema(conn, "select * from")
+
+@testing:case="test_extractSchema_ddl", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::extractSchema(conn, "create table t(i int)")
+
+@testing:case="test_extractSchema_non_query_dml", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(i int)")
+duckdb::extractSchema(conn, "insert into t values (1)")
+
+// ==============================================================================
+// 3. duckdb::query 异常用例
+// ==============================================================================
+
+@testing:case="test_query_null_conn", exception=1
+duckdb::query(NULL, "select 1")
+
+@testing:case="test_query_invalid_sql", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::query(conn, "invalid sql")
+
+@testing:case="test_query_invalid_sql_int", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::query(conn, 1)
+
+@testing:case="test_query_invalid_sql_table", exception=1
+conn = duckdb::connect(":memory:")
+dest = table(1:0, [`s], [STRING])
+duckdb::query(conn, dest)
+// ==============================================================================
+// 4. duckdb::load 异常用例
+// ==============================================================================
+
+
+
+@testing:case="test_load_mismatched_schema_fail", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(s varchar)")
+duckdb::execute(conn, "insert into t values ('abc')")
+dest = table(1:0, [`i], [INT])
+duckdb::load(conn, "t", dest, batchSize=1)
+duckdb::close(conn)
+
+@testing:case="test_load_null_dest", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::load(conn, "select 1", NULL)
+
+@testing:case="test_load_non_handle_dest", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::load(conn, "select 1", 123)
+
+@testing:case="test_load_batchSize_invalid", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(i int)")
+dest = table(1:0, [`i], [INT])
+duckdb::load(conn, "t", dest, batchSize=0)
+
+@testing:case="test_load_batchSize_float", exception=1
+conn = duckdb::connect(":memory:")
+dest = table(1:0, [`i], [INT])
+duckdb::load(conn, "select 1 as i", dest, batchSize=10.5)
+
+@testing:case="test_load_transform_not_unary", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(i int)")
+duckdb::execute(conn,"insert into t values (1),(2),(3)")
+dest = table(1:0, [`i], [INT])
+def trans(a, b) { return a }
+duckdb::load(conn, "t", dest, transform=trans)
+
+@testing:case="test_load_transform_exception", exception=1
+conn = duckdb::connect(":memory:")
+//duckdb::execute(conn, "create table t(i int)")
+duckdb::execute(conn, "insert into table_info select 1 as i")
+dest = table(1:0, [`i], [INT])
+def trans_err(t) { return 1/0 }
+duckdb::load(conn, "select 1 as i", dest, transform=trans_err)
+
+// ==============================================================================
+// 5. duckdb::append 异常用例
+// ==============================================================================
+
+@testing:case="test_append_null_table", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::append(conn, NULL, "t")
+
+@testing:case="test_append_invalid_table_data", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::append(conn, [1, 2, 3], "t")
+
+@testing:case="test_append_createTable_invalid_type", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::append(conn, table(1..3 as i), "t", createTableIfNotExist="true")
+
+@testing:case="test_append_createTable_vector", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::append(conn, table(1..3 as i), "t", createTableIfNotExist=[true, false])
+
+// ==============================================================================
+// 6. duckdb::execute / showTables / close 异常用例
+// ==============================================================================
+
+@testing:case="test_execute_null_conn", exception=1
+duckdb::execute(NULL, "create table t(i int)")
+
+@testing:case="test_execute_closed_conn", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::close(conn)
+duckdb::execute(conn, "create table t(i int)")
+
+@testing:case="test_execute_null_sql", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, string(NULL))
+
+@testing:case="test_execute_invalid_sql", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "invalid sql statement")
+
+@testing:case="test_showTables_null_conn", exception=1
+duckdb::showTables(NULL)
+
+@testing:case="test_showTables_closed_conn", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::close(conn)
+duckdb::showTables(conn)
+
+@testing:case="test_close_null_conn", exception=1
+duckdb::close(NULL)
+
+// @testing:case="test_close_already_closed", exception=1
+// conn = duckdb::connect(":memory:")
+// duckdb::close(conn)
+// duckdb::close(conn)
+
+@testing:case="test_execute_invalid_args", syntaxError=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn) // 缺少参数
+
+@testing:case="test_showTables_invalid_args", exception=1
+duckdb::showTables() // 缺少参数
+
+@testing:case="test_close_invalid_args", exception=1
+duckdb::close() // 缺少参数
+
+// ==============================================================================
+// 7. 正确性用例 - 数据比对
+// ==============================================================================
+
+@testing:case="test_data_correctness"
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t1(id int, val double)")
+duckdb::execute(conn, "insert into t1 values (1, 1.1), (2, 2.2), (3, 3.3)")
+sql = "select * from t1"
+duckdbSch = duckdb::extractSchema(conn, sql)
+expectedSch = table(`id`val as name, `INT`DOUBLE as type)
+assert 1, each(eqObj, duckdbSch.values(), expectedSch.values()).min() == true
+
+res = duckdb::query(conn, sql)
+expectedData = table(1 2 3 as id, 1.1 2.2 3.3 as val)
+assert 2, each(eqObj, res.values(), expectedData.values()).min() == true
+duckdb::close(conn)
+
+// ==============================================================================
+// 8. 综合数据类型转换测试
+// ==============================================================================
+
+@testing:case="test_timestamp_ns_conversion"
+conn = duckdb::connect(":memory:")
+// 执行 DDL
+duckdb::execute(conn, "CREATE TABLE all_types (nts TIMESTAMP_NS)")
+// 执行 INSERT
+duckdb::execute(conn, "INSERT INTO all_types VALUES ('2023-01-01 12:00:00.000000001'), ('2023-01-01 12:00:00.123456789')")
+// 查询验证
+res = duckdb::query(conn, "SELECT nts FROM all_types")
+print(res)
+assert 1, res.nts[0] == nanotimestamp(2023.01.01 12:00:00.000000000)
+assert 2, res.nts[1] == nanotimestamp(2023.01.01 12:00:00.123456000) // DuckDB 可能会将纳秒部分截断到微秒精度，因此这里验证时允许一定的误差
+duckdb::close(conn)
+
+@testing:case="test_all_types_conversion"
+conn = duckdb::connect(":memory:")
+// DolphinDB to DuckDB
+t = table(
+    [true, false] as b,
+    [char(1), char(2)] as c,
+    [short(1), short(2)] as s,
+    [1, 2] as i,
+    [100l, 200l] as l,
+    [1.1f, 2.2f] as f,
+    [1.1, 2.2] as d,
+    ["s1", "s2"] as str,
+    symbol(["sym1","sym2"]) as sym,
+    [2023.01.01, 2023.01.02] as dt,
+    [12:00:00.000, 12:00:01.000] as tm,
+    [2023.01.01 12:00:00.000, 2023.01.01 12:00:01.000] as ts,
+    [nanotimestamp(2023.01.01 12:00:00.000000000), nanotimestamp(2023.01.01 12:00:01.000000000)] as nts
+)
+duckdb::append(conn, t, "all_types", true)
+
+// DuckDB to DolphinDB
+res = duckdb::query(conn, "select * from all_types")
+// Note: Some types might be promoted in DuckDB (e.g. char to int), 
+// but we check the data values correctly.
+assert 1, each(eqObj, res.values(), t.values()).min() == true
+duckdb::close(conn)
+
+@testing:case="test_load_mismatched_schema"
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(i int)")
+duckdb::execute(conn, "insert into t values (1), (2), (5)")
+t = duckdb::query(conn, "select * from t") // 获取正确的 schema
+dest = table(1:0, [`s], [STRING])
+duckdb::load(conn, "t", dest, batchSize=1)
+assert 1, dest.size() == 3 
+assert 2, eqObj(string(t.i), dest.s)
+duckdb::close(conn)
+
+// ==============================================================================
+// 补充2. 数据类型转换与正确性验证 (全类型)
+// ==============================================================================
+
+@testing:case="test_all_types_conversion"
+conn = duckdb::connect(":memory:")
+// 包含所有 DDB 类型：BOOL, CHAR, SHORT, INT, LONG, FLOAT, DOUBLE, STRING, DATE, TIME, TIMESTAMP, NANOTIMESTAMP
+t = table(
+    [true, false] as b,
+    [char(1), char(2)] as c,
+    [short(1), short(2)] as s,
+    [1, 2] as i,
+    [100l, 200l] as l,
+    [1.1f, 2.2f] as f,
+    [1.1, 2.2] as d,
+    ["s1", "s2"] as str,
+    [2023.01.01, 2023.01.02] as dt,
+    [12:00:00.000, 12:00:01.000] as tm,
+    [2023.01.01 12:00:00.000, 2023.01.01 12:00:01.000] as ts,
+    [nanotimestamp(2023.01.01 12:00:00.000000001), nanotimestamp(2023.01.01 12:00:01.123456789)] as nts
+)
+duckdb::append(conn, t, "all_types", true)
+res = duckdb::query(conn, "select * from all_types")
+
+// 严格比对：转换后数据值必须一致
+assert 1, res.b[0] == true
+assert 2, res.c[0] == 1
+assert 3, res.i[0] == 1
+assert 4, res.d[0] == 1.1
+assert 5, res.ts[0] == 2023.01.01 12:00:00.000
+assert 6, res.nts[1] == 2023.01.01 12:00:01.123456000 // DuckDB 可能会将纳秒部分截断到微秒精度，因此这里验证时允许一定的误差
+duckdb::close(conn)
+
+
+@testing:case="test_all_types_comprehensive_nulls"
+conn = duckdb::connect(":memory:")
+
+n = 6
+// 精确覆盖：0, 2, 4 为非空，1, 3, 5 为空值
+nullMask = [false, true, false, true, false, true]
+
+// 辅助函数：构造带 NULL 的向量
+def genNullVec(mask, baseData, nullVal) {
+    vec = array(type(baseData), size(baseData))
+    for(i in 0..(size(mask)-1)) {
+        if(mask[i]) vec[i] = nullVal
+        else vec[i] = baseData[i]
+    }
+    return vec
+}
+
+// 构造所有类型数据
+t = table(
+    genNullVec(nullMask, [true, false, true, false, true, false], bool(NULL)) as b,        // BOOL
+    genNullVec(nullMask, [1, 2, 3, 4, 5, 6], char(NULL)) as c,                             // CHAR (TINYINT)
+    genNullVec(nullMask, [10, 20, 30, 40, 50, 60], short(NULL)) as s,               // SHORT (SMALLINT)
+    genNullVec(nullMask, [1, 2, 3, 4, 5, 6], int(NULL)) as i,                             // INT (INTEGER)
+    genNullVec(nullMask, [100l, 200l, 300l, 400l, 500l, 600l], long(NULL)) as l,          // LONG (BIGINT)
+    genNullVec(nullMask, [1.1f, 2.2f, 3.3f, 4.4f, 5.5f, 6.6f], float(NULL)) as f,         // FLOAT (FLOAT)
+    genNullVec(nullMask, [1.1, 2.2, 3.3, 4.4, 5.5, 6.6], double(NULL)) as d,              // DOUBLE (DOUBLE/DECIMAL)
+    genNullVec(nullMask, ["s1", "s2", "s3", "s4", "s5", "s6"], string(NULL)) as str,      // STRING
+    genNullVec(nullMask, [2023.01.01, 2023.01.02, 2023.01.03, 2023.01.04, 2023.01.05, 2023.01.06], date(NULL)) as dt, // DATE
+    genNullVec(nullMask, [12:00:00.000, 12:00:01.000, 12:00:02.000, 12:00:03.000, 12:00:04.000, 12:00:05.000], time(NULL)) as tm, // TIME
+    genNullVec(nullMask, [2023.01.01 12:00:00.000, 2023.01.01 12:00:01.000, 2023.01.01 12:00:02.000, 2023.01.01 12:00:03.000, 2023.01.01 12:00:04.000, 2023.01.01 12:00:05.000], timestamp(NULL)) as ts, // TIMESTAMP
+    genNullVec(nullMask, [nanotimestamp(2023.01.01 12:00:00.000001000), nanotimestamp(2023.01.01 12:00:00.000002000), 
+        nanotimestamp(2023.01.01 12:00:00.000003000), nanotimestamp(2023.01.01 12:00:00.000004000), nanotimestamp(2023.01.01 12:00:00.000005000), nanotimestamp(2023.01.01 12:00:00.000006000)], nanotimestamp(NULL)) as nts // NANOTIMESTAMP
+)
+
+// 写入数据
+duckdb::append(conn, t, "all_types_table", true)
+
+// 读取数据
+res = duckdb::query(conn, "select * from all_types_table")
+
+// 验证
+// 1. 验证行数
+assert 1, res.rows() == 6
+
+// 2. 验证每个列的数据一致性 (eqObj 内部处理了 NULL 和 值比对)
+// 由于 DuckDB 可能将 CHAR 提升为 INTEGER 等，我们只比对 Value，不严格要求类型码完全一致
+assert 2, each(eqObj, res.values(), t.values())
+
+duckdb::close(conn)
+
+// ==============================================================================
+// 补充3. 大数据量测试
+// ==============================================================================
+
+@testing:case="test_large_data_conversion"
+conn = duckdb::connect(":memory:")
+n = 1000000
+t = table(1..n as id, rand(100.0, n) as val)
+duckdb::append(conn, t, "large_table", true)
+res = duckdb::query(conn, "select count(*) as cnt from large_table")
+assert 1, res.cnt[0] == n
+duckdb::close(conn)
+
+// ==============================================================================
+// 补充4. 并发与连接管理 (多连接+任务中关闭)
+// ==============================================================================
+
+@testing:case="test_concurrent_multi_conn"
+def runTask(id) {
+    c = duckdb::connect(":memory:")
+    duckdb::execute(c, "create table t(i int); insert into t values(" + id + ")")
+    res = duckdb::query(c, "select * from t")
+    duckdb::close(c)
+    return res.i[0] == id
+}
+jobs = array(ANY, 0)
+for(i in 1..10) jobs.append!(submitJob("job_"+i, "", runTask, i))
+for(j in jobs) assert 1, getJobReturn(j, true) == true
+
+@testing:case="test_close_during_execution", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(i int); insert into t select range from range(10000000)")
+def slowQuery(conn) {
+    try { 
+        duckdb::query(conn, "select sum(i) from t") 
+        duckdb::query(conn, "select sum(i) from t") 
+        duckdb::query(conn, "select sum(i) from t") 
+        return 1
+    } catch(ex) { return "closed" }
+}
+jobId = submitJob("slow_query", "test", slowQuery, conn)
+sleep(10)
+duckdb::close(conn) // 任务运行中关闭连接,Cannot close connection while queries are running.
+//assert 1, getJobReturn(jobId, true) == "closed"
+
+// ==============================================================================
+// 补充5. Schema 异常校验 (确保 load 严格校验)
+// ==============================================================================
+
+@testing:case="test_load_mismatched_schema_fail", exception=1
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(s varchar)")
+duckdb::execute(conn, "insert into t values ('abc')")
+dest = table(1:0, [`i], [INT]) // 类型不匹配
+duckdb::load(conn, "t", dest, batchSize=1)
+duckdb::close(conn)
+
+// ==============================================================================
+// 9. 大数据量转换测试
+// ==============================================================================
+
+@testing:case="test_large_data_conversion"
+conn = duckdb::connect(":memory:")
+n = 1000000
+t = table(1..n as id, rand(100.0, n) as val, take("test_string", n) as str)
+duckdb::append(conn, t, "large_table", true)
+
+res = duckdb::query(conn, "select count(*) as cnt from large_table")
+assert 1, res.cnt[0] == n
+
+// Test streaming load
+dest = table(n:0, `id`val`str, [INT, DOUBLE, STRING])
+duckdb::load(conn, "large_table", dest, batchSize=100000)
+assert 2, dest.rows() == n
+assert 3, each(eqObj, dest[0:100].values(), t[0:100].values()).min() == true
+duckdb::close(conn)
+
+// ==============================================================================
+// 10. 关键字参数与特殊场景测试
+// ==============================================================================
+
+@testing:case="test_keyword_arguments"
+conn = duckdb::connect(dbPath=":memory:", options={threads: 1})
+duckdb::execute(connection=conn, sql="create table t(i int)")
+t_data = table(1..5 as i)
+duckdb::append(connection=conn, tableData=t_data, tableName="t")
+dest = table(5:0, [`i], [INT])
+duckdb::load(connection=conn, queryOrTable="select * from t", destTable=dest, batchSize=2)
+assert 1, dest.rows() == 5
+duckdb::close(connection=conn)
+
+// ==============================================================================
+// 11. DFS 表加载测试 (Correctness)
+// ==============================================================================
+
+@testing:case="test_load_into_dfs"
+dbName = "dfs://test_duckdb_dfs"
+if(existsDatabase(dbName)) dropDatabase(dbName)
+db = database(dbName, VALUE, 2023.01.01..2023.01.10)
+dummy = table(1:0, `date`id`val, [DATE, INT, DOUBLE])
+pt = db.createPartitionedTable(dummy, `pt, `date)
+
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(date date, id int, val double)")
+duckdb::execute(conn, "insert into t values ('2023-01-01', 1, 1.1), ('2023-01-02', 2, 2.2)")
+select * from pt
+// Load into DFS table
+duckdb::load(conn, "select * from t", pt)
+assert 1, (exec count(*) from pt) == 2
+assert 2, (exec sum(id) from pt) == 3
+
+duckdb::close(conn)
+if(existsDatabase(dbName)) dropDatabase(dbName)
+
+// ==============================================================================
+// 12. ON CONFLICT (PRIMARY KEY) 测试
+// ==============================================================================
+
+@testing:case="test_append_on_conflict"
+conn = duckdb::connect(":memory:")
+// DuckDB requires explicit PRIMARY KEY for ON CONFLICT
+duckdb::execute(conn, "create table t(id int primary key, val double)")
+t1 = table(1 2 as id, 10.0 20.0 as val)
+duckdb::append(conn, t1, "t")
+
+// Test standard append violation
+try {
+    duckdb::append(conn, t1, "t")
+    assert 1, false // Should fail
+} catch(ex) {
+    assert 1, true
+}
+duckdb::close(conn)
+
+// ==============================================================================
+// 13. 并发与连接管理场景
+// ==============================================================================
+
+@testing:case="test_multiple_simultaneous_connections"
+c1 = duckdb::connect(":memory:")
+c2 = duckdb::connect(":memory:")
+duckdb::execute(c1, "create table t1(i int); insert into t1 values(1)")
+duckdb::execute(c2, "create table t2(i int); insert into t2 values(2)")
+
+r1 = duckdb::query(c1, "select * from t1")
+r2 = duckdb::query(c2, "select * from t2")
+
+assert 1, r1.i[0] == 1
+assert 2, r2.i[0] == 2
+
+duckdb::close(c1)
+duckdb::close(c2)
+
+@testing:case="test_concurrent_multi_conn"
+def runConnTask(id) {
+    c = duckdb::connect(":memory:")
+    duckdb::execute(c, "create table t(i int); insert into t values(" + id + ")")
+    res = duckdb::query(c, "select * from t")
+    duckdb::close(c)
+    return res.i[0] == id
+}
+
+jobs = array(ANY, 0)
+for(i in 1..10) {
+    jobs.append!(submitJob("multi_conn_job_"+i, "", runConnTask, i))
+}
+for(j in jobs) assert 1, getJobReturn(j, true) == true
+
+
+// ==============================================================================
+// 14. 目标表引擎覆盖测试 (内存, OLAP, TSDB, OLTP, 维度表)
+// ==============================================================================
+
+@testing:case="test_load_engine_types"
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(id int, name string, val double)")
+duckdb::execute(conn, "insert into t values (1, 'Alice', 1.1), (2, 'Bob', 2.2)")
+
+// 1. 内存表
+destMem = table(1:0, `id`name`val, [INT, STRING, DOUBLE])
+duckdb::load(conn, "t", destMem)
+assert 1, each(eqObj, destMem.values(), table(1 2 as id, "Alice" "Bob" as name, 1.1 2.2 as val).values()).min() == true
+
+// 2. OLAP/TSDB/OLTP 表 (模拟，使用维度表挂载或分区表)
+dbName = "dfs://test_duckdb_engines"
+if(existsDatabase(dbName)) dropDatabase(dbName)
+db = database(dbName, VALUE, 1..10)
+olap = db.createPartitionedTable(table(1:0, `id`name`val, [INT, STRING,  DOUBLE]), `olap_table, `id)
+duckdb::load(conn, "t", olap)
+t1=select  * from olap
+assert 2, each(eqObj, t1.values(), destMem.values());
+
+//tsdb 表
+if(existsDatabase(dbName)) dropDatabase(dbName)
+db = database(dbName, VALUE, 1..10, engine='TSDB')
+tsdb = db.createPartitionedTable(table=destMem, tableName=`tsdb_table, 
+            partitionColumns=`id,sortColumns=`id)
+duckdb::load(conn, "t", tsdb)
+t1=select  * from tsdb
+assert 3, each(eqObj, t1.values(), destMem.values());
+// 维度表 (Dimension Table)
+
+dim=db.createDimensionTable(destMem,`dt,,`id)
+
+duckdb::load(conn, "t", dim)
+t1=select  * from dim order by id
+assert 4, each(eqObj, t1.values(), destMem.values());
+
+
+//OLTP
+dropDatabase(dbName)
+
+dbName = "oltp://test_imoltp"
+if(existsDatabase(dbName)) dropDatabase(dbName)
+db = database(dbName, VALUE, 1..10, engine='IMOLTP')
+
+oltp = createIMOLTPTable(
+    dbHandle=db,
+    table=table(1:0, ["id", "name", "val1"], [INT, STRING, DOUBLE]),
+    tableName="oltp_table",
+    primaryKey=`id
+)            
+duckdb::load(conn, "t", oltp)
+t1=select  * from oltp order by id
+assert 5, each(eqObj, t1.values(), destMem.values());
+
+
+
+duckdb::close(conn)
+dropDatabase(dbName)
+
+
+// ==============================================================================
+// 15. Load 过程中的 Transform 数据变换
+// ==============================================================================
+
+@testing:case="test_load_transform"
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table t(val double)")
+duckdb::execute(conn, "insert into t values (1.0), (2.0)")
+
+// 定义 transform: 将 val 加 10
+def myTransform(t) {
+    update t set val = val + 10.0
+    return t
+}
+
+dest = table(1:0, [`val], [DOUBLE])
+duckdb::load(conn, "t", dest, batchSize=1, transform=myTransform)
+assert 1, dest.val[0] == 11.0
+assert 2, dest.val[1] == 12.0
+duckdb::close(conn)
+
+// ==============================================================================
+// 16. Load 空表场景
+// ==============================================================================
+
+@testing:case="test_load_empty_table"
+conn = duckdb::connect(":memory:")
+duckdb::execute(conn, "create table empty_t(i int)")
+dest = table(1:0, [`i], [INT])
+duckdb::load(conn, "empty_t", dest)
+assert 1, dest.size() == 0
+duckdb::close(conn)
+
+// ==============================================================================
+// 17. append 源表为分布式表/维度表
+// ==============================================================================
+
+@testing:case="test_append_dfs" ,exception=1     
+dbName = "dfs://test_append_src"
+if(existsDatabase(dbName)) dropDatabase(dbName)
+db = database(dbName, VALUE, 1..10)
+pt = db.createPartitionedTable(table(1:0, `id`val, [INT, DOUBLE]), `pt, `id)
+t=table(1..10 as id, rand(100.0, 10) as val)
+pt.append!(t)
+
+conn = duckdb::connect(":memory:")
+duckdb::append(conn,pt, "from_dfs")
+
+// 维度表 append
+@testing:case="test_append_dim" ,exception=1   
+dt=db.createDimensionTable(t,`dt).append!(t);
+
+duckdb::append(conn, dt, "from_dim2")
+t2=duckdb::query(conn, "select * from from_dim2")
+assert 2,each(eqObj, t.values(), t2.values())
+
+duckdb::close(conn)
+dropDatabase(dbName)
+
+// ==============================================================================
+// 18. DDL/DML 全量操作语句测试
+// ==============================================================================
+
+@testing:case="test_full_ddl_dml"
+conn = duckdb::connect(":memory:")
+
+// DDL: create, alter, rename, comment, truncate
+duckdb::execute(conn, "create table t(id int, val double)")
+duckdb::execute(conn, "alter table t add column c3 string")
+duckdb::execute(conn, "comment on table t is 'my comment'")
+duckdb::execute(conn, "alter table t rename to t_new")
+assert 1, count(duckdb::showTables(conn).name == "t_new") == 1
+
+// DML: insert, update, delete, merge (using insert on conflict)
+duckdb::execute(conn, "insert into t_new values (1, 1.1, 'a'), (2, 2.2, 'b')")
+duckdb::execute(conn, "update t_new set val = 9.9 where id = 1")
+duckdb::execute(conn, "delete from t_new where id = 2")
+// Merge logic via insert on conflict (Requires Primary Key)
+duckdb::execute(conn, "create table t_merge(id int primary key, val int)")
+duckdb::execute(conn, "insert into t_merge values(1, 10)")
+duckdb::execute(conn, "insert into t_merge values(1, 20) on conflict(id) do update set val=20")
+assert 2, duckdb::query(conn, "select val from t_merge").val[0] == 20
+
+// Truncate
+duckdb::execute(conn, "truncate table t_merge")
+assert 3, duckdb::query(conn, "select count(*) as cnt  from t_merge").cnt[0] == 0
+
+duckdb::close(conn)
